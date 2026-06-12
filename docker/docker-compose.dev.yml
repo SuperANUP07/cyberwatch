@@ -1,0 +1,128 @@
+version: '3.9'
+
+# ─────────────────────────────────────────────────────────────────
+# CyberWatch — Development Docker Compose
+# Usage: docker-compose -f docker/docker-compose.dev.yml up
+# ─────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── PostgreSQL ─────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: cyberwatch_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     cyberwatch
+      POSTGRES_PASSWORD: cyberwatch_dev_pass
+      POSTGRES_DB:       cyberwatch
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test:     ["CMD-SHELL", "pg_isready -U cyberwatch"]
+      interval: 10s
+      timeout:  5s
+      retries:  5
+
+  # ── Redis ──────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: cyberwatch_redis
+    restart: unless-stopped
+    command: redis-server --requirepass cyberwatch_redis_dev
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:     ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout:  5s
+      retries:  5
+
+  # ── Backend (NestJS) ───────────────────────────────────────────
+  backend:
+    build:
+      context:    ../backend
+      dockerfile: Dockerfile.dev
+    container_name: cyberwatch_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV:            development
+      PORT:                4000
+      DATABASE_URL:        postgresql://cyberwatch:cyberwatch_dev_pass@postgres:5432/cyberwatch
+      DIRECT_DATABASE_URL: postgresql://cyberwatch:cyberwatch_dev_pass@postgres:5432/cyberwatch
+      REDIS_HOST:          redis
+      REDIS_PORT:          6379
+      REDIS_PASSWORD:      cyberwatch_redis_dev
+      FRONTEND_URL:        http://localhost:3000
+      JWT_SECRET:          dev-jwt-secret-change-in-production-32c
+      JWT_REFRESH_SECRET:  dev-refresh-secret-change-in-prod-32ch
+      ENCRYPTION_SECRET:   dev-encryption-secret-exactly-32chars!
+    ports:
+      - "4000:4000"
+    volumes:
+      - ../backend/src:/app/src:ro
+      - /app/node_modules
+    command: npm run start:dev
+
+  # ── Frontend (Next.js) ─────────────────────────────────────────
+  frontend:
+    build:
+      context:    ../frontend
+      dockerfile: Dockerfile.dev
+    container_name: cyberwatch_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL:       http://localhost:4000
+      NEXT_PUBLIC_WEBSOCKET_URL: ws://localhost:4000
+      NEXTAUTH_URL:              http://localhost:3000
+      NEXTAUTH_SECRET:           dev-nextauth-secret-min-32-chars-ok
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../frontend/src:/app/src:ro
+      - /app/node_modules
+      - /app/.next
+
+  # ── Adminer (DB GUI) ───────────────────────────────────────────
+  adminer:
+    image: adminer:latest
+    container_name: cyberwatch_adminer
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    ports:
+      - "8080:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+
+  # ── Redis Commander (Cache GUI) ────────────────────────────────
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: cyberwatch_redis_gui
+    restart: unless-stopped
+    depends_on:
+      - redis
+    ports:
+      - "8081:8081"
+    environment:
+      REDIS_HOSTS:    local:redis:6379:0:cyberwatch_redis_dev
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  default:
+    name: cyberwatch_network

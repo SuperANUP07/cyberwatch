@@ -1,0 +1,76 @@
+# ─────────────────────────────────────────────────────────────────
+# CyberWatch — .gitignore
+# ─────────────────────────────────────────────────────────────────
+
+# ── Dependencies (NEVER commit these) ────────────────────────────
+node_modules/
+.pnp
+.pnp.js
+
+# ── Build outputs ─────────────────────────────────────────────────
+dist/
+build/
+.next/
+out/
+
+# ── Environment files (CONTAINS SECRETS) ─────────────────────────
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+# Keep .env.example files (they are safe templates)
+!.env.example
+
+# ── Prisma generated ──────────────────────────────────────────────
+backend/src/generated/
+# Keep schema and migrations
+!backend/prisma/schema.prisma
+!backend/prisma/migrations/
+
+# ── Logs ─────────────────────────────────────────────────────────
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ── OS files ──────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# ── VS Code ───────────────────────────────────────────────────────
+.vscode/settings.json
+.vscode/launch.json
+# Keep extensions recommendations
+!.vscode/extensions.json
+
+# ── TypeScript ────────────────────────────────────────────────────
+*.tsbuildinfo
+next-env.d.ts
+
+# ── Testing ───────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+
+# ── Docker ────────────────────────────────────────────────────────
+docker/certbot/
+docker/nginx.conf
+
+# ── Misc ──────────────────────────────────────────────────────────
+*.pem
+*.key
+*.cert
+.turbo/
+.vercel/
+.cache/
+tmp/
+temp/

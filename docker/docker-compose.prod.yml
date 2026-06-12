@@ -1,0 +1,95 @@
+version: '3.9'
+
+# ─────────────────────────────────────────────────────────────────
+# CyberWatch — Production Docker Compose
+# Uses external managed services (Neon DB, Upstash Redis)
+# Usage: docker-compose -f docker/docker-compose.prod.yml up -d
+# ─────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Backend API ────────────────────────────────────────────────
+  backend:
+    image: cyberwatch/backend:latest
+    build:
+      context:    ../backend
+      dockerfile: Dockerfile
+      target:     production
+    container_name: cyberwatch_backend_prod
+    restart: always
+    environment:
+      NODE_ENV:    production
+      PORT:        4000
+      # These come from .env file or secrets manager
+      DATABASE_URL:            ${DATABASE_URL}
+      DIRECT_DATABASE_URL:     ${DIRECT_DATABASE_URL}
+      REDIS_HOST:              ${REDIS_HOST}
+      REDIS_PORT:              ${REDIS_PORT}
+      REDIS_PASSWORD:          ${REDIS_PASSWORD}
+      REDIS_TLS:               true
+      FRONTEND_URL:            ${FRONTEND_URL}
+      JWT_SECRET:              ${JWT_SECRET}
+      JWT_REFRESH_SECRET:      ${JWT_REFRESH_SECRET}
+      ENCRYPTION_SECRET:       ${ENCRYPTION_SECRET}
+      GOOGLE_CLIENT_ID:        ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET:    ${GOOGLE_CLIENT_SECRET}
+      GITHUB_CLIENT_ID:        ${GITHUB_CLIENT_ID}
+      GITHUB_CLIENT_SECRET:    ${GITHUB_CLIENT_SECRET}
+      ANTHROPIC_API_KEY:       ${ANTHROPIC_API_KEY}
+      OTX_API_KEY:             ${OTX_API_KEY}
+      NVD_API_KEY:             ${NVD_API_KEY}
+      ABUSEIPDB_API_KEY:       ${ABUSEIPDB_API_KEY}
+      R2_ACCOUNT_ID:           ${R2_ACCOUNT_ID}
+      R2_ACCESS_KEY_ID:        ${R2_ACCESS_KEY_ID}
+      R2_SECRET_ACCESS_KEY:    ${R2_SECRET_ACCESS_KEY}
+      R2_BUCKET_NAME:          ${R2_BUCKET_NAME}
+    ports:
+      - "4000:4000"
+    deploy:
+      resources:
+        limits:
+          cpus:   '1.0'
+          memory: 512M
+        reservations:
+          cpus:   '0.25'
+          memory: 256M
+    healthcheck:
+      test:     ["CMD", "curl", "-f", "http://localhost:4000/api/v1/health"]
+      interval: 30s
+      timeout:  10s
+      retries:  3
+      start_period: 40s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ── Nginx Reverse Proxy ────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: cyberwatch_nginx
+    restart: always
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    healthcheck:
+      test:     ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout:  10s
+      retries:  3
+
+  # ── Certbot (SSL) ──────────────────────────────────────────────
+  certbot:
+    image: certbot/certbot
+    container_name: cyberwatch_certbot
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"

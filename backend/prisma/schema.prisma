@@ -1,0 +1,442 @@
+// CyberWatch India — Prisma Schema
+// Database: PostgreSQL (Neon serverless)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────────
+
+enum Severity {
+  critical
+  high
+  medium
+  low
+  info
+}
+
+enum ThreatType {
+  phishing
+  smishing
+  vishing
+  ransomware
+  malware
+  spyware
+  banking_fraud
+  crypto_scam
+  data_breach
+  ddos
+  supply_chain
+  apt
+  insider_threat
+  zero_day
+  credential_theft
+  social_engineering
+  identity_theft
+  deepfake_fraud
+  vulnerability
+  other
+}
+
+enum Industry {
+  banking
+  healthcare
+  government
+  education
+  telecom
+  manufacturing
+  energy
+  retail
+  it_services
+  crypto
+  defense
+  other
+}
+
+enum UserRole {
+  guest
+  user
+  moderator
+  admin
+}
+
+enum FeedSource {
+  cert_in
+  nciipc
+  cisa
+  nvd
+  enisa
+  uk_ncsc
+  acsc
+  alienvault_otx
+  abuseipdb
+  virustotal
+  urlhaus
+  openphish
+  greynoise
+  circl_cve
+  the_hacker_news
+  bleepingcomputer
+  krebs
+  securityweek
+  dark_reading
+  community
+  unknown
+}
+
+enum IOCType {
+  ip
+  domain
+  url
+  md5
+  sha1
+  sha256
+  email
+  cve
+}
+
+enum ModerationStatus {
+  pending
+  approved
+  rejected
+  escalated
+}
+
+// ─────────────────────────────────────────────────────────────────
+// USER
+// ─────────────────────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(uuid())
+  alias           String    @unique  // Public username e.g. CyberTiger8421
+  email           String    @unique
+  // Real name — AES-256 encrypted, never sent to frontend
+  encryptedName   String?
+  passwordHash    String?             // Argon2id — null if OAuth only
+  role            UserRole  @default(user)
+  avatarUrl       String?
+
+  // MFA
+  mfaEnabled      Boolean   @default(false)
+  mfaSecret       String?              // encrypted TOTP secret
+
+  // Status
+  isVerified      Boolean   @default(false)
+  isBanned        Boolean   @default(false)
+  isSuspended     Boolean   @default(false)
+  suspendedUntil  DateTime?
+  banReason       String?
+
+  // Reputation
+  reputation      Int       @default(0)
+  postCount       Int       @default(0)
+
+  // Tokens
+  refreshToken    String?
+  emailVerifyToken String?
+
+  // OAuth
+  googleId        String?   @unique
+  githubId        String?   @unique
+
+  // Timestamps
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+
+  // Relations
+  articles        ThreatArticle[]
+  scamReports     ScamReport[]
+  iocSubmissions  IOCEntry[]
+  upvotes         Upvote[]
+  loginHistory    LoginHistory[]
+  auditLogs       AuditLog[]    @relation("UserAuditLogs")
+
+  @@index([email])
+  @@index([alias])
+  @@index([role])
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// THREAT ARTICLE
+// ─────────────────────────────────────────────────────────────────
+
+model ThreatArticle {
+  id                String      @id @default(uuid())
+  title             String
+  summary           String      @db.Text
+  content           String?     @db.Text
+  sourceUrl         String
+  source            FeedSource
+  sourceReputation  Int         @default(50)   // 0–100
+  publishedAt       DateTime
+  updatedAt         DateTime    @updatedAt
+
+  // Author
+  authorName        String?                    // from feed metadata
+  authorId          String?                    // if community post
+  isAnonymous       Boolean     @default(false)
+  authorAlias       String?                    // e.g. CyberTiger8421
+
+  // Classification
+  country           String      @default("GLOBAL")
+  threatType        ThreatType  @default(other)
+  industry          Industry    @default(other)
+  severity          Severity    @default(medium)
+  riskScore         Int         @default(50)   // 0–100
+  sentimentScore    Float       @default(0)    // -1 to 1
+
+  // IOC references (denormalized for speed)
+  cveIds            String[]
+  iocRefs           String[]
+  relatedDomains    String[]
+  relatedIps        String[]
+  malwareFamily     String?
+  threatActor       String?
+
+  // AI-generated fields
+  aiSummary         String?     @db.Text
+  aiTags            String[]
+
+  // Media
+  thumbnailUrl      String?
+
+  // Geolocation
+  geoLat            Float?
+  geoLng            Float?
+  geoCity           String?
+  geoRegion         String?
+
+  // Engagement
+  views             Int         @default(0)
+  upvoteCount       Int         @default(0)
+  reportCount       Int         @default(0)
+
+  // Moderation
+  isVerified        Boolean     @default(false)
+  moderationStatus  ModerationStatus @default(approved)
+  moderatedBy       String?
+  moderatedAt       DateTime?
+
+  // Dedup
+  contentHash       String?     @unique         // MD5 of title+content
+
+  // Relations
+  author            User?       @relation(fields: [authorId], references: [id])
+  upvotes           Upvote[]
+  iocEntries        IOCEntry[]  @relation("ArticleIOCs")
+
+  @@index([publishedAt(sort: Desc)])
+  @@index([country])
+  @@index([severity])
+  @@index([threatType])
+  @@index([source])
+  @@index([riskScore(sort: Desc)])
+  @@map("threat_articles")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// CVE
+// ─────────────────────────────────────────────────────────────────
+
+model CVEEntry {
+  id                String    @id               // CVE-YYYY-NNNNN
+  description       String    @db.Text
+  cvssScore         Float     @default(0)
+  cvssVector        String?
+  severity          Severity  @default(medium)
+  vendor            String
+  product           String
+  affectedVersions  String[]
+  publishedAt       DateTime
+  updatedAt         DateTime  @updatedAt
+  patchAvailable    Boolean   @default(false)
+  exploitPublic     Boolean   @default(false)
+  kevListed         Boolean   @default(false)
+  indiaImpact       Boolean   @default(false)
+  references        String[]
+  cweIds            String[]
+  aiSummary         String?   @db.Text
+
+  @@index([cvssScore(sort: Desc)])
+  @@index([publishedAt(sort: Desc)])
+  @@index([kevListed])
+  @@index([indiaImpact])
+  @@map("cve_entries")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// IOC
+// ─────────────────────────────────────────────────────────────────
+
+model IOCEntry {
+  id            String      @id @default(uuid())
+  value         String
+  type          IOCType
+  confidence    Int         @default(50)
+  severity      Severity    @default(medium)
+  threatType    ThreatType  @default(other)
+  source        FeedSource  @default(unknown)
+  firstSeen     DateTime    @default(now())
+  lastSeen      DateTime    @default(now())
+  tags          String[]
+  country       String?
+  malwareFamily String?
+  pulseCount    Int         @default(0)
+  abuseScore    Int?
+
+  // Relations
+  articleId     String?
+  article       ThreatArticle? @relation("ArticleIOCs", fields: [articleId], references: [id])
+  submittedBy   String?
+  submitter     User?          @relation(fields: [submittedBy], references: [id])
+
+  @@unique([value, type])
+  @@index([type])
+  @@index([severity])
+  @@index([lastSeen(sort: Desc)])
+  @@map("ioc_entries")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// SCAM REPORT
+// ─────────────────────────────────────────────────────────────────
+
+model ScamReport {
+  id              String      @id @default(uuid())
+  title           String
+  description     String      @db.Text
+  scamType        ThreatType
+  targetMethod    String
+  country         String      @default("IN")
+  state           String?
+  city            String?
+  victimCount     Int?
+  financialLoss   BigInt?
+  currency        String      @default("INR")
+  reportedAt      DateTime    @default(now())
+  source          FeedSource  @default(community)
+  iocs            String[]
+  isVerified      Boolean     @default(false)
+  authorAlias     String?
+  severity        Severity    @default(medium)
+
+  // Moderation
+  moderationStatus ModerationStatus @default(pending)
+
+  authorId        String?
+  author          User?       @relation(fields: [authorId], references: [id])
+
+  @@index([country])
+  @@index([reportedAt(sort: Desc)])
+  @@index([scamType])
+  @@map("scam_reports")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// UPVOTE
+// ─────────────────────────────────────────────────────────────────
+
+model Upvote {
+  id        String   @id @default(uuid())
+  userId    String
+  articleId String
+  createdAt DateTime @default(now())
+
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  article   ThreatArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, articleId])
+  @@map("upvotes")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// LOGIN HISTORY
+// ─────────────────────────────────────────────────────────────────
+
+model LoginHistory {
+  id        String   @id @default(uuid())
+  userId    String
+  ip        String
+  userAgent String
+  device    String
+  browser   String
+  os        String
+  country   String?
+  city      String?
+  success   Boolean
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt(sort: Desc)])
+  @@map("login_history")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// AUDIT LOG
+// ─────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String
+  userAlias   String
+  action      String
+  targetType  String
+  targetId    String?
+  ip          String
+  userAgent   String
+  device      String
+  metadata    Json?
+  timestamp   DateTime @default(now())
+
+  user        User     @relation("UserAuditLogs", fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([timestamp(sort: Desc)])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// FEED SOURCE STATUS
+// ─────────────────────────────────────────────────────────────────
+
+model FeedSourceStatus {
+  id              String   @id
+  name            String
+  type            String
+  status          String   @default("online")
+  lastFetched     DateTime @default(now())
+  articlesLast24h Int      @default(0)
+  avgResponseMs   Int      @default(0)
+  reliability     Int      @default(100)
+  errorMessage    String?
+  updatedAt       DateTime @updatedAt
+
+  @@map("feed_source_status")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// DASHBOARD STATS CACHE
+// ─────────────────────────────────────────────────────────────────
+
+model DashboardCache {
+  key       String   @id
+  value     Json
+  expiresAt DateTime
+  updatedAt DateTime @updatedAt
+
+  @@map("dashboard_cache")
+}
